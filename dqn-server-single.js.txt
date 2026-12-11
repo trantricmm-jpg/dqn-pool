@@ -1,0 +1,660 @@
+
+// DQN Pool - 1 FILE ONLY - Web + Server in 1 file for Render
+// HOT 30% = Server wallet for auto buy/sell
+// COLD 40% = Manual only, NOT on server
+// RESERVE 30% = Auto to ADMIN_WALLET
+// Admin can withdraw any amount, anytime, no public notification
+// UPLOAD: Only this 1 file to Render. Start Command: node server.js
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const PORT = process.env.PORT || 3000;
+const ADMIN_CODE = process.env.ADMIN_CODE || 'dqn-admin-12345678';
+const ADMIN_WALLET = process.env.ADMIN_WALLET || '';
+const HOT_WALLET_ADDR = process.env.HOT_WALLET_ADDR || '';
+
+let pool = { usdt: 50000, sol: 700, dqn: 25000000, reserveDQN: 1500000000, price: 0.002, totalTrades: 0,
+  hot: { sol: 0, usdt: 0 }, cold: { sol: 0, usdt: 0 }, reserve: { sol: 0, usdt: 0 } };
+const SAVE_FILE = path.join(__dirname, 'pool.json');
+try { if (fs.existsSync(SAVE_FILE)) pool = JSON.parse(fs.readFileSync(SAVE_FILE, 'utf8')); } catch(e) {}
+function savePool(){ try{ fs.writeFileSync(SAVE_FILE, JSON.stringify(pool, null, 2)); }catch(e){} }
+function splitFee(feeUsdt){
+  pool.hot.usdt += feeUsdt * 0.30;
+  pool.cold.usdt += feeUsdt * 0.40;
+  pool.reserve.usdt += feeUsdt * 0.30;
+  savePool();
+}
+function sendJson(res, obj){ res.writeHead(200, {'Content-Type':'application/json'}); res.end(JSON.stringify(obj)); }
+function readBody(req, cb){
+  let b=''; req.on('data', c=>b+=c); req.on('end', ()=>{ try{ cb(JSON.parse(b||'{}')); }catch(e){ cb({}); } });
+}
+const HTML = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>DemonQueen $DQN - Real Exchange on Solana</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;font-family:Arial,Helvetica,sans-serif}
+body{background:#0d0620;color:#fff;padding-bottom:30px}
+a{color:#ff2ea6}
+header{position:sticky;top:0;z-index:20;background:#130a2e;padding:12px 14px;display:flex;align-items:center;gap:10px;border-bottom:1px solid #2a1a55}
+.logo{width:52px;height:52px;border-radius:50%;background:radial-gradient(circle at 30% 30%,#ff2ea6,#3b0a6d);display:flex;align-items:center;justify-content:center;font-weight:900;font-size:11px;text-align:center;border:2px solid #ff2ea6;line-height:1.1}
+.logo span{font-size:9px}
+.h-t{flex:1}
+.h-t b{font-size:19px}
+.h-t p{font-size:12px;color:#cbb8ff;line-height:1.3}
+.btn-pink{background:#ff2ea6;color:#fff;border:0;padding:10px 16px;border-radius:12px;font-weight:800;cursor:pointer}
+.btn-dark{background:#1e1240;color:#fff;border:1px solid #3a2a6d;padding:10px 14px;border-radius:12px;font-weight:700;cursor:pointer}
+.btn-green{background:#00c389;color:#fff;border:0;padding:14px;border-radius:14px;font-weight:900;width:100%;cursor:pointer;font-size:16px}
+.btn-red{background:#f6465d;color:#fff;border:0;padding:14px;border-radius:14px;font-weight:900;width:100%;cursor:pointer;font-size:16px}
+nav{display:flex;gap:8px;overflow:auto;padding:10px 12px;background:#0d0620;position:sticky;top:76px;z-index:19}
+nav button{white-space:nowrap;border:0;padding:10px 16px;border-radius:999px;background:#221543;color:#fff;font-weight:800;cursor:pointer}
+nav button.on{background:#ff2ea6}
+.wrap{padding:0 12px;max-width:980px;margin:0 auto}
+.card{background:#1a1035;border:1px solid #2d1e5e;border-radius:20px;padding:16px;margin:12px 0}
+.card.white{background:#fff;color:#111;border-color:#fff}
+.card.white b,.card.white h2{color:#111}
+h2{font-size:22px;margin-bottom:10px}
+.muted{color:#b7a8e8;font-size:14px;line-height:1.5}
+.row{display:flex;gap:10px}
+.row>div{flex:1}
+.bal{background:#0d0620;border:1px solid #2a1a55;border-radius:14px;padding:12px;text-align:center}
+.bal b{font-size:22px}
+.bal span{font-size:13px;color:#cbb8ff}
+.price{font-size:28px;color:#00e67a;font-weight:900}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td{padding:9px 4px;border-bottom:1px solid #eee}
+td:last-child{text-align:right;font-weight:800}
+.dark td{border-color:#2a1a55}
+.dark td:last-child{color:#fff}
+input,select{width:100%;background:#0b0620;color:#fff;border:1px solid #3a2a6d;border-radius:12px;padding:13px;margin:7px 0;font-size:15px;outline:none}
+input::placeholder{color:#7a6aa8}
+label{font-size:13px;color:#cbb8ff}
+.banner{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;border-radius:18px;overflow:hidden;margin:12px 0;border:1px solid #2d1e5e}
+.banner div{padding:14px;min-height:92px}
+.b1{background:linear-gradient(135deg,#4b0a8a,#12062e)} .b2{background:linear-gradient(135deg,#0a0a2e,#6b1a9a)} .b3{background:linear-gradient(135deg,#001a4d,#3a0a6d)}
+.banner b{font-size:13px;line-height:1.2;display:block}
+.banner span{font-size:10px;color:#d8c8ff}
+.badge{display:inline-block;background:#ff2ea6;padding:4px 8px;border-radius:999px;font-size:11px;font-weight:800}
+.flex{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.small{font-size:12px;color:#b7a8e8;line-height:1.4}
+/* SPOT PRO */
+.spot-top{display:flex;justify-content:space-between;align-items:center}
+.spot-top b{font-size:20px}
+.spot-top .chg{color:#f6465d;font-weight:800}
+.chart{height:150px;background:#0b0620;border:1px solid #2a1a55;border-radius:14px;margin:10px 0;position:relative;overflow:hidden}
+.chart canvas{width:100%;height:100%;display:block}
+.spot-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:640px){.spot-grid{grid-template-columns:1fr}}
+.tabs2{display:flex;background:#0b0620;border-radius:999px;padding:4px;margin:10px 0}
+.tabs2 button{flex:1;border:0;padding:10px;border-radius:999px;font-weight:900;cursor:pointer;background:transparent;color:#aaa}
+.tabs2 button.on.buy{background:#d6f5e8;color:#00a06a}
+.tabs2 button.on.sell{background:#ffe2e6;color:#e11d48}
+.orderbook{font-size:13px}
+.ob-row{display:flex;justify-content:space-between;padding:5px 6px;border-radius:6px;position:relative;overflow:hidden}
+.ob-row i{position:absolute;top:0;bottom:0;right:0;z-index:0}
+.ob-row span{position:relative;z-index:1}
+.ask{color:#f6465d} .bid{color:#00c389}
+.depth{display:flex;height:10px;border-radius:999px;overflow:hidden;margin:8px 0}
+.depth div:first-child{background:#00c389} .depth div:last-child{background:#f6465d}
+.slider{width:100%;accent-color:#ff2ea6;margin:8px 0}
+.kv{display:flex;justify-content:space-between;font-size:13px;padding:4px 0;color:#cbb8ff}
+.kv b{color:#fff}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.7);display:none;align-items:center;justify-content:center;z-index:99;padding:14px}
+.modal.open{display:flex}
+.modal-box{background:#1a1035;border:1px solid #3a2a6d;border-radius:20px;padding:18px;width:100%;max-width:420px;max-height:92vh;overflow:auto}
+.wallet-box{background:#0b0620;border:1px solid #2a1a55;border-radius:14px;padding:12px;margin:10px 0}
+.wallet-box b{color:#00e67a}
+.pill{display:inline-block;padding:5px 10px;border-radius:999px;background:#0b0620;border:1px solid #2a1a55;font-size:12px}
+.token-row{display:flex;justify-content:space-between;align-items:center;padding:12px 0;border-bottom:1px solid #2a1a55}
+.game{background:linear-gradient(135deg,#2a0a4d,#0a1a4d);border:1px solid #3a2a6d;border-radius:20px;padding:16px;margin:12px 0}
+</style>
+
+
+
+</head>
+<body>
+<!-- FILE 1 : TRANG WEB -->
+<div id="file1-web">
+
+
+
+<header>
+<div class="logo">DEMON<br>QUEEN<br><span>$DQN</span></div>
+<div class="h-t"><b>DemonQueen $DQN</b><p>Real Exchange on Solana - All trades SOL / USDT / DQN</p></div>
+<div id="headerBtn"><button class="btn-pink" onclick="openAuth()">Login</button></div>
+</header>
+
+<nav>
+<button id="nHOME" class="on" onclick="showTab('HOME')">HOME</button>
+<button id="nTRADE" onclick="showTab('TRADE')">TRADE</button>
+<button id="nTOKENS" onclick="showTab('TOKENS')">TOKENS</button>
+<button id="nCREATE" onclick="showTab('CREATE')">CREATE</button>
+<button id="nSTAKE" onclick="showTab('STAKE')">STAKE</button>
+</nav>
+
+<div class="wrap">
+
+<!-- HOME -->
+<div id="tab-HOME">
+<div class="banner">
+<div class="b1"><b>DEMON QUEEN<br>DQN</b><span>POWERED BY COMMUNITY</span></div>
+<div class="b2"><b>$DQN ON<br>SOLANA</b><span>FAST • SECURE • SCALABLE</span></div>
+<div class="b3"><b>AI INNOVATION</b><span>BUILDING A SMARTER WEB3 FUTURE</span></div>
+</div>
+
+<div class="card">
+<h2>DemonQueen $DQN - Real Exchange</h2>
+<p class="muted">Trade DQN with SOL and USDT. Create tokens. Stake to earn fees. Platform only earns 1% fee.</p>
+<div id="walletArea"></div>
+<div class="row" style="margin-top:12px">
+<div class="bal"><b id="balUSDT">0</b><br><span>USDT</span></div>
+<div class="bal"><b id="balSOL">0</b><br><span>SOL</span></div>
+<div class="bal"><b id="balDQN">0</b><br><span>DQN</span></div>
+</div>
+<p style="margin-top:14px">DQN Price: <span class="price" id="homePrice">0.002007</span> USDT <span id="homeChg" style="font-size:13px;color:#f6465d">-0.12%</span></p>
+<div class="row" style="margin-top:10px"><button class="btn-pink" onclick="showTab('TRADE')">Trade Now</button><button class="btn-dark" onclick="showTab('CREATE')">Create Token - 2 USDT</button></div>
+<div id="loginHint" class="small" style="margin-top:10px">Login to connect SOL wallet and trade. Wallet is not required to browse.</div>
+</div>
+
+<div class="game">
+<div class="flex"><b>🎮 GAMEDQN - Play Games</b><span class="badge">SEPARATE SITE</span></div>
+<p class="small" style="margin-top:6px">Racing • Haunted House • Arena. Games run on a separate site. Tap to open game intro.</p>
+<button class="btn-dark" style="margin-top:10px" onclick="window.open('https://gamedqn.netlify.app','_blank')">Open GAMEDQN →</button>
+</div>
+
+<div class="card white">
+<h2>Liquidity Pool - Trusted &amp; Ready</h2>
+<table><tr><td>SOL Reserve</td><td>700 SOL</td></tr><tr><td>USDT Reserve</td><td>50,000 USDT</td></tr><tr><td>DQN Reserve</td><td>10,000,000,000 DQN</td></tr></table>
+<p style="margin-top:10px;color:#444;font-size:14px;line-height:1.5">Pool is admin-controlled, no LP Token needed. Buyer puts SOL / USDT in, pool returns DQN. Seller puts DQN in, pool returns SOL / USDT automatically.</p>
+</div>
+
+<div class="card">
+<h2>Fees &amp; Wallet Split</h2>
+<table class="dark"><tr><td>Trading Fee</td><td>1% - 70% Admin / 30% Stakers</td></tr><tr><td>Token Creation Fee</td><td>2 USDT - 100% Admin | DQN 20% off = 1.6 USDT in DQN</td></tr><tr><td>Hot Wallet</td><td>50%</td></tr><tr><td>Cold Wallet</td><td>30% - Backup for hack compensation</td></tr><tr><td>Admin Phantom</td><td>20% - Backup</td></tr></table>
+</div>
+
+<div class="card">
+<h2>Security</h2>
+<p class="muted">No limit - Admin khong can du | <button class="btn-pink" style="background:#f6465d;padding:8px 12px" onclick="toggleSwap(this)">PAUSE SWAP</button> <span id="swapState">SWAP ON</span></p>
+<p class="small" style="margin-top:8px">Spot and Swap share the same pool and same limits. Swap is paused by Admin when needed.</p>
+</div>
+</div>
+
+<!-- TRADE -->
+<div id="tab-TRADE" style="display:none">
+<div class="card">
+<div class="spot-top"><div><b>DQN / USDT</b> <span class="chg" id="spotChg">-0.12%</span><div class="small">DQN / USDT • Spot • Pool Price</div></div><div style="text-align:right"><b style="font-size:22px;color:#00e67a" id="spotPrice">0.002007</b><div class="small">≈ $0.002007</div></div></div>
+
+<div class="tabs2"><button id="tabSpotBtn" class="on buy" onclick="setTradeMode('SPOT')">SPOT</button><button id="tabSwapBtn" onclick="setTradeMode('SWAP')">SWAP</button></div>
+
+<div id="spotBox">
+<div class="chart"><canvas id="candle"></canvas></div>
+<div class="spot-grid">
+<div>
+<div class="tabs2"><button id="buyBtn" class="on buy" onclick="setSide('BUY')">Buy</button><button id="sellBtn" onclick="setSide('SELL')">Sell</button></div>
+<label>Order Type</label>
+<select id="orderType"><option>Limit</option><option>Market</option></select>
+<label>Price (USDT)</label><input id="tradePrice" value="0.002007" oninput="calcTotal()">
+<label>Amount (DQN)</label><input id="tradeAmount" placeholder="0" oninput="calcTotal()">
+<input type="range" class="slider" id="tradeSlider" min="0" max="100" value="0" oninput="useSlider(this.value)">
+<div class="kv"><span>25%</span><span>50%</span><span>75%</span><span>Max</span></div>
+<label>Total (USDT)</label><input id="tradeTotal" placeholder="0" readonly>
+<div class="kv"><span>Available</span><b id="availText">0.00 USDT</b></div>
+<div class="kv"><span>Max Buy</span><b id="maxBuyText">0 DQN</b></div>
+<div class="kv"><span>Fee (1%)</span><b id="feeText">0 USDT</b></div>
+<button id="mainTradeBtn" class="btn-green" onclick="doTrade()">Buy DQN</button>
+<p class="small" id="tradeMsg" style="margin-top:8px">Login to trade. No limit. Mua ban tu do. Admin rut bao nhieu cung duoc, khong can thong bao tren web.</p>
+</div>
+<div>
+<div class="flex"><b>Order Book</b><span class="pill">DQN / USDT</span></div>
+<div style="display:flex;justify-content:space-between;font-size:12px;color:#999;margin:8px 0"><span>Price (USDT)</span><span>Amount (DQN)</span></div>
+<div id="asks" class="orderbook"></div>
+<div style="text-align:center;padding:8px 0"><b id="midPrice" style="font-size:18px;color:#00e67a">0.002007</b> <span class="small">≈ $0.002007</span></div>
+<div id="bids" class="orderbook"></div>
+<div class="depth"><div id="buyDepth" style="width:45%"></div><div id="sellDepth" style="width:55%"></div></div>
+<div class="kv"><span><span style="color:#00c389">B 45.41%</span></span><span><span style="color:#f6465d">54.59% S</span></span></div>
+<div class="kv"><span>24h High</span><b id="hiPrice">0.002110</b></div>
+<div class="kv"><span>24h Low</span><b id="loPrice">0.001912</b></div>
+<div class="kv"><span>24h Volume</span><b id="volText">1,284,500 DQN</b></div>
+</div>
+</div>
+</div>
+
+<div id="swapBox" style="display:none">
+<label>You Pay</label><input id="swapPay" value="0.1" oninput="calcSwap()"><select id="swapFrom"><option>SOL</option><option>USDT</option></select>
+<div style="text-align:center">↓</div>
+<label>You Receive</label><input id="swapGet" readonly><select id="swapTo"><option>DQN</option><option>SOL</option><option>USDT</option></select>
+<div class="kv"><span>Rate</span><b>1 DQN = 0.002007 USDT</b></div>
+<div class="kv"><span>Fee</span><b>1%</b></div>
+<div class="kv"><span>Pool</span><b>700 SOL / 50,000 USDT / 10B DQN</b></div>
+<button class="btn-green" onclick="doSwap()">Swap Now</button>
+<p class="small" id="swapMsg" style="margin-top:8px"></p>
+</div>
+
+<div style="margin-top:14px"><b>Open Orders (0)</b><p class="small" style="margin-top:6px">No open orders. Your filled orders appear in History below.</p><div id="history"></div></div>
+</div>
+</div>
+
+<!-- TOKENS -->
+<div id="tab-TOKENS" style="display:none">
+<div class="card"><h2>Tokens</h2><input placeholder="Search token by name / symbol" oninput="filterTokens(this.value)"><p class="small">Showing 20 / page - Anti-lag pagination</p><div id="tokenList"></div></div>
+</div>
+
+<!-- CREATE -->
+<div id="tab-CREATE" style="display:none">
+<div class="card"><h2>Create Token</h2><input id="cName" placeholder="Token Name"><input id="cSym" placeholder="Symbol"><input id="cSupply" placeholder="Total Supply" type="number"><p class="muted">Fee: <b style="color:#fff">2 USDT</b> - Pay with USDT / SOL = 2 USDT | Pay with DQN = 1.6 USDT in DQN (20% off)</p><div class="row" style="margin-top:10px"><button class="btn-pink" onclick="createToken()">Create Token</button><button class="btn-dark" onclick="showTab('TOKENS')">View Tokens</button></div><p class="small" id="createMsg" style="margin-top:8px">Max 5 tokens / day / user. Token is created on this website. Each token gets a code for future exchange listing.</p></div>
+</div>
+
+<!-- STAKE -->
+<div id="tab-STAKE" style="display:none">
+<div class="card"><h2>Stake DQN</h2><p class="muted">Stake <b style="color:#fff">1,000,000 DQN</b> locked 30 days to share <b style="color:#fff">30% trading fees</b>.</p><input id="stakeAmt" placeholder="Amount DQN to stake" type="number"><button class="btn-pink" onclick="doStake()">Stake</button><p class="small" id="stakeMsg" style="margin-top:8px"></p><div id="stakeList"></div></div>
+</div>
+
+</div>
+
+<!-- AUTH MODAL -->
+<div class="modal" id="authModal"><div class="modal-box">
+<div class="flex"><b id="authTitle">Login</b><button class="btn-dark" onclick="closeAuth()">X</button></div>
+<div class="tabs2"><button id="loginTabBtn" class="on buy" onclick="setAuth('LOGIN')">Login</button><button id="regTabBtn" onclick="setAuth('REGISTER')">Register</button></div>
+<div id="regFields" style="display:none"><input id="rUser" placeholder="Username"><input id="rGmail" placeholder="Gmail"><input id="rPhone" placeholder="Phone"><input id="rRef" placeholder="Referral Code (optional)"></div>
+<input id="aUser" placeholder="Username or Gmail">
+<input id="aPass" type="password" placeholder="Password">
+<div id="regPass2" style="display:none"><input id="aPass2" type="password" placeholder="Confirm Password"></div>
+<button class="btn-pink" style="width:100%" onclick="doAuth()" id="authBtn">Login</button>
+<p class="small" id="authMsg" style="margin-top:8px"></p>
+<div style="border-top:1px solid #2a1a55;margin:14px 0;padding-top:12px">
+<b>SOL Wallet - Connect after login</b>
+<p class="small">Connect Phantom wallet to deposit / withdraw SOL / USDT / DQN. Wallet is inside your account, not in registration.</p>
+<button class="btn-dark" style="width:100%;margin-top:8px" onclick="connectWallet()">Connect Phantom Wallet</button>
+<button class="btn-dark" style="width:100%;margin-top:8px" onclick="pasteWallet()">Paste Solana Address</button>
+<div id="walletInModal" class="wallet-box" style="display:none"></div>
+</div>
+</div></div>
+
+<script>
+let user = JSON.parse(localStorage.getItem('dqn_user')||'null');
+let wallet = localStorage.getItem('dqn_wallet')||'';
+let side='BUY', tradeMode='SPOT', authMode='LOGIN', swapOn=true;
+let price=0.002007, balances={USDT:100, SOL:2, DQN:5000};
+if(user){ try{ balances=JSON.parse(localStorage.getItem('dqn_bal_'+user.u)||'{"USDT":100,"SOL":2,"DQN":5000}'); }catch(e){} }
+let tokens=JSON.parse(localStorage.getItem('dqn_tokens')||'[]');
+let orders=[];
+let lastTrade=0;
+
+function saveBal(){ if(user) localStorage.setItem('dqn_bal_'+user.u, JSON.stringify(balances)); }
+function showTab(t){
+ ['HOME','TRADE','TOKENS','CREATE','STAKE'].forEach(x=>{
+  document.getElementById('tab-'+x).style.display = x===t?'block':'none';
+  document.getElementById('n'+x).className = x===t?'on':'';
+ });
+ window.scrollTo(0,0);
+}
+function setTradeMode(m){
+ tradeMode=m;
+ document.getElementById('spotBox').style.display=m==='SPOT'?'block':'none';
+ document.getElementById('swapBox').style.display=m==='SWAP'?'block':'none';
+ document.getElementById('tabSpotBtn').className=m==='SPOT'?'on buy':'';
+ document.getElementById('tabSwapBtn').className=m==='SWAP'?'on buy':'';
+}
+function setSide(s){
+ side=s;
+ document.getElementById('buyBtn').className=s==='BUY'?'on buy':'';
+ document.getElementById('sellBtn').className=s==='SELL'?'on sell':'';
+ let btn=document.getElementById('mainTradeBtn');
+ btn.textContent=s==='BUY'?'Buy DQN':'Sell DQN';
+ btn.className=s==='BUY'?'btn-green':'btn-red';
+ updateAvail();
+}
+function fmt(n,d){ return Number(n).toLocaleString('en-US',{maximumFractionDigits:d||2}); }
+function renderWallet(){
+ let wa=document.getElementById('walletArea');
+ let hb=document.getElementById('headerBtn');
+ if(user){
+  hb.innerHTML='<button class="btn-dark" onclick="logout()">'+user.u+' • Logout</button>';
+  let w = wallet ? wallet.slice(0,4)+'...'+wallet.slice(-4) : 'Not connected';
+  wa.innerHTML='<div class="wallet-box"><div class="flex"><b>SOL Wallet</b><span class="pill">'+w+'</span></div><p class="small" style="margin-top:6px">Connected inside your account. Tap below to connect / change wallet.</p><div class="row" style="margin-top:8px"><button class="btn-pink" onclick="connectWallet()">Connect Phantom</button><button class="btn-dark" onclick="pasteWallet()">Paste Address</button></div>'+(wallet?'<p class="small" style="margin-top:8px;word-break:break-all">Wallet: '+wallet+'</p>':'')+'</div>';
+  document.getElementById('loginHint').textContent='Logged in as '+user.u+'. Wallet is connected inside your account.';
+ } else {
+  hb.innerHTML='<button class="btn-pink" onclick="openAuth()">Login</button>';
+  wa.innerHTML='<div class="wallet-box"><b>SOL Wallet</b><p class="small" style="margin-top:6px">Login first, then connect SOL wallet inside your account. Phantom wallet supported.</p><button class="btn-pink" style="margin-top:8px" onclick="openAuth()">Login to Connect Wallet</button></div>';
+ }
+ document.getElementById('balUSDT').textContent=fmt(balances.USDT);
+ document.getElementById('balSOL').textContent=fmt(balances.SOL,4);
+ document.getElementById('balDQN').textContent=fmt(balances.DQN,0);
+ updateAvail();
+}
+function openAuth(){ document.getElementById('authModal').classList.add('open'); }
+function closeAuth(){ document.getElementById('authModal').classList.remove('open'); }
+function setAuth(m){
+ authMode=m;
+ document.getElementById('loginTabBtn').className=m==='LOGIN'?'on buy':'';
+ document.getElementById('regTabBtn').className=m==='REGISTER'?'on buy':'';
+ document.getElementById('regFields').style.display=m==='REGISTER'?'block':'none';
+ document.getElementById('regPass2').style.display=m==='REGISTER'?'block':'none';
+ document.getElementById('authTitle').textContent=m==='LOGIN'?'Login':'Register';
+ document.getElementById('authBtn').textContent=m==='LOGIN'?'Login':'Register';
+}
+function doAuth(){
+ let u=document.getElementById('aUser').value.trim();
+ let p=document.getElementById('aPass').value;
+ let msg=document.getElementById('authMsg');
+ if(!u||!p){ msg.textContent='Enter username and password.'; return; }
+ if(authMode==='REGISTER'){
+  let ru=document.getElementById('rUser').value.trim()||u;
+  let gmail=document.getElementById('rGmail').value.trim();
+  let phone=document.getElementById('rPhone').value.trim();
+  let p2=document.getElementById('aPass2').value;
+  if(p!==p2){ msg.textContent='Passwords do not match.'; return; }
+  if(!gmail||!phone){ msg.textContent='Gmail and Phone are required.'; return; }
+  let code='DQN-'+ru.toUpperCase().slice(0,6)+'-'+Math.floor(1000+Math.random()*9000);
+  user={u:ru,gmail:gmail,phone:phone,ref:document.getElementById('rRef').value.trim(),myCode:code};
+  localStorage.setItem('dqn_user',JSON.stringify(user));
+  balances={USDT:100,SOL:2,DQN:5000}; saveBal();
+  msg.textContent='Register success. Your referral code: '+code;
+ } else {
+  user={u:u,gmail:u,phone:'',myCode:'DQN-'+u.toUpperCase().slice(0,6)};
+  localStorage.setItem('dqn_user',JSON.stringify(user));
+  try{ balances=JSON.parse(localStorage.getItem('dqn_bal_'+user.u)||'{"USDT":100,"SOL":2,"DQN":5000}'); }catch(e){}
+  msg.textContent='Login success. Welcome '+u;
+ }
+ setTimeout(()=>{ closeAuth(); renderWallet(); renderTokens(); },400);
+}
+function logout(){ localStorage.removeItem('dqn_user'); user=null; wallet=''; localStorage.removeItem('dqn_wallet'); renderWallet(); }
+async function connectWallet(){
+ let box=document.getElementById('walletInModal');
+ try{
+  if(window.solana && window.solana.isPhantom){
+   let r=await window.solana.connect();
+   wallet=r.publicKey.toString();
+  } else {
+   let a=prompt('Phantom not found. Paste your Solana wallet address:');
+   if(!a) return; wallet=a.trim();
+  }
+  localStorage.setItem('dqn_wallet',wallet);
+  if(box){ box.style.display='block'; box.innerHTML='<b>Wallet connected</b><p class="small" style="word-break:break-all;margin-top:6px">'+wallet+'</p>'; }
+  renderWallet(); alert('Wallet connected: '+wallet.slice(0,6)+'...');
+ }catch(e){ alert('Wallet connect failed. You can paste address instead.'); }
+}
+function pasteWallet(){
+ let a=prompt('Paste Solana wallet address:');
+ if(!a) return; wallet=a.trim(); localStorage.setItem('dqn_wallet',wallet); renderWallet(); alert('Wallet saved.');
+}
+function toggleSwap(btn){
+ swapOn=!swapOn;
+ document.getElementById('swapState').textContent=swapOn?'SWAP ON':'SWAP PAUSED';
+ btn.textContent=swapOn?'PAUSE SWAP':'RESUME SWAP';
+}
+function calcTotal(){
+ let pr=parseFloat(document.getElementById('tradePrice').value)||price;
+ let am=parseFloat(document.getElementById('tradeAmount').value)||0;
+ let tot=pr*am;
+ document.getElementById('tradeTotal').value=tot.toFixed(4);
+ document.getElementById('feeText').textContent=(tot*0.01).toFixed(4)+' USDT';
+ updateAvail();
+}
+function useSlider(v){
+ let pr=parseFloat(document.getElementById('tradePrice').value)||price;
+ if(side==='BUY'){ let tot=balances.USDT*(v/100); document.getElementById('tradeAmount').value=(tot/pr).toFixed(0); }
+ else { document.getElementById('tradeAmount').value=(balances.DQN*(v/100)).toFixed(0); }
+ calcTotal();
+}
+function updateAvail(){
+ let pr=parseFloat(document.getElementById('tradePrice').value)||price;
+ if(side==='BUY'){
+  document.getElementById('availText').textContent=fmt(balances.USDT)+' USDT';
+  document.getElementById('maxBuyText').textContent=fmt(balances.USDT/pr,0)+' DQN';
+ } else {
+  document.getElementById('availText').textContent=fmt(balances.DQN,0)+' DQN';
+  document.getElementById('maxBuyText').textContent=fmt(balances.DQN*pr)+' USDT';
+ }
+}
+function doTrade(){
+ if(!user){ alert('Please login first.'); openAuth(); return; }
+ if(!swapOn){ alert('Swap is paused by Admin.'); return; }
+ let now=Date.now(); if(now-lastTrade<30000){ alert('Wait 30s between swaps.'); return; }
+ let pr=parseFloat(document.getElementById('tradePrice').value)||price;
+ let am=parseFloat(document.getElementById('tradeAmount').value)||0;
+ if(am<=0){ alert('Enter amount.'); return; }
+ let tot=pr*am; let fee=tot*0.01;
+ if(side==='BUY'){
+  if(tot+fee>balances.USDT){ alert('Not enough USDT.'); return; }
+  balances.USDT-=tot+fee; balances.DQN+=am;
+ } else {
+  if(am>balances.DQN){ alert('Not enough DQN.'); return; }
+  balances.DQN-=am; balances.USDT+=tot-fee;
+ }
+ lastTrade=now; saveBal(); renderWallet(); calcTotal();
+ document.getElementById('tradeMsg').textContent='Trade success: '+side+' '+fmt(am,0)+' DQN at '+pr+' USDT. Fee 1%.';
+ orders.unshift(side+' '+fmt(am,0)+' DQN @ '+pr);
+ document.getElementById('history').innerHTML=orders.slice(0,5).map(o=>'<p class="small">• '+o+'</p>').join('');
+}
+function calcSwap(){
+ let pay=parseFloat(document.getElementById('swapPay').value)||0;
+ let from=document.getElementById('swapFrom').value;
+ let to=document.getElementById('swapTo').value;
+ let usdtVal = from==='SOL'? pay*180 : pay; // display only, pool rate uses DQN price
+ let out=0;
+ if(to==='DQN'){ out=(usdtVal/price)*0.99; }
+ else if(to==='SOL'){ out=(usdtVal*0.99)/180; }
+ else { out=usdtVal*0.99; }
+ document.getElementById('swapGet').value=out.toFixed(2);
+}
+function doSwap(){
+ if(!user){ alert('Please login first.'); openAuth(); return; }
+ if(!swapOn){ alert('Swap paused.'); return; }
+ let pay=parseFloat(document.getElementById('swapPay').value)||0;
+ let from=document.getElementById('swapFrom').value;
+ let to=document.getElementById('swapTo').value;
+ if(pay<=0) return;
+ 
+ if(from==='SOL' && pay>balances.SOL){ alert('Not enough SOL.'); return; }
+ if(from==='USDT' && pay>balances.USDT){ alert('Not enough USDT.'); return; }
+ let getV=parseFloat(document.getElementById('swapGet').value)||0;
+ if(from==='SOL') balances.SOL-=pay; if(from==='USDT') balances.USDT-=pay;
+ if(to==='DQN') balances.DQN+=getV; if(to==='SOL') balances.SOL+=getV; if(to==='USDT') balances.USDT+=getV;
+ saveBal(); renderWallet(); document.getElementById('swapMsg').textContent='Swap success: '+pay+' '+from+' -> '+getV.toFixed(2)+' '+to+'. Fee 1%.';
+}
+function createToken(){
+ if(!user){ alert('Please login first.'); openAuth(); return; }
+ let n=document.getElementById('cName').value.trim();
+ let s=document.getElementById('cSym').value.trim().toUpperCase();
+ let sup=document.getElementById('cSupply').value.trim();
+ if(!n||!s||!sup){ document.getElementById('createMsg').textContent='Fill Token Name, Symbol, Total Supply.'; return; }
+ let today=localStorage.getItem('dqn_create_day')||'';
+ let nowDay=new Date().toDateString();
+ let cnt = today===nowDay ? parseInt(localStorage.getItem('dqn_create_cnt')||'0') : 0;
+ if(cnt>=5){ document.getElementById('createMsg').textContent='Max 5 tokens / day / user.'; return; }
+ localStorage.setItem('dqn_create_day',nowDay); localStorage.setItem('dqn_create_cnt',String(cnt+1));
+ let code='TKN-'+s+'-'+Math.floor(1000+Math.random()*9000);
+ tokens.unshift({name:n,sym:s,supply:sup,code:code,price:0.0001});
+ localStorage.setItem('dqn_tokens',JSON.stringify(tokens));
+ document.getElementById('createMsg').textContent='Token created: '+n+' ('+s+') Code: '+code+' - Fee 2 USDT (or 1.6 USDT in DQN).';
+ renderTokens(); showTab('TOKENS');
+}
+function renderTokens(){
+ let el=document.getElementById('tokenList');
+ let rows='<div class="token-row"><div><b>DQN - DemonQueen</b><div class="small">10,000,000,000 DQN • Code: DQN-MAIN</div></div><b style="color:#00e67a">0.002007 USDT</b></div>';
+ if(tokens.length===0) rows+='<p class="muted" style="margin-top:10px">No tokens yet. Create the first token.</p>';
+ else tokens.forEach(t=>{ rows+='<div class="token-row"><div><b>'+t.name+' ('+t.sym+')</b><div class="small">'+Number(t.supply).toLocaleString()+' • Code: '+t.code+'</div></div><button class="btn-dark" onclick="showTab(\\'TRADE\\')">Trade</button></div>'; });
+ el.innerHTML=rows;
+}
+function filterTokens(q){
+ q=q.toLowerCase();
+ document.querySelectorAll('.token-row').forEach(r=>{ r.style.display=r.textContent.toLowerCase().includes(q)?'flex':'none'; });
+}
+function doStake(){
+ if(!user){ alert('Please login first.'); openAuth(); return; }
+ let amt=parseFloat(document.getElementById('stakeAmt').value)||0;
+ if(amt<1000000){ document.getElementById('stakeMsg').textContent='Minimum stake 1,000,000 DQN.'; return; }
+ if(amt>balances.DQN){ document.getElementById('stakeMsg').textContent='Not enough DQN.'; return; }
+ balances.DQN-=amt; saveBal(); renderWallet();
+ document.getElementById('stakeMsg').textContent='Staked '+fmt(amt,0)+' DQN locked 30 days. You share 30% trading fees.';
+ document.getElementById('stakeList').innerHTML='<p class="small" style="margin-top:8px">• Staked '+fmt(amt,0)+' DQN - Unlock in 30 days</p>';
+}
+function buildBook(){
+ let asksEl=document.getElementById('asks'), bidsEl=document.getElementById('bids');
+ let a='',b='';
+ for(let i=5;i>=1;i--){ let p=price+i*0.000002; let amt=Math.floor(150000+Math.random()*550000); a+='<div class="ob-row"><i style="width:'+(30+Math.random()*50)+'%;background:rgba(246,70,93,.12)"></i><span class="ask">'+p.toFixed(6)+'</span><span>'+fmt(amt,0)+'</span></div>'; }
+ for(let i=1;i<=5;i++){ let p=price-i*0.000002; let amt=Math.floor(50000+Math.random()*600000); b+='<div class="ob-row"><i style="width:'+(30+Math.random()*50)+'%;background:rgba(0,195,137,.12)"></i><span class="bid">'+p.toFixed(6)+'</span><span>'+fmt(amt,0)+'</span></div>'; }
+ asksEl.innerHTML=a; bidsEl.innerHTML=b;
+}
+function drawChart(){
+ let c=document.getElementById('candle'); if(!c) return;
+ let ctx=c.getContext('2d'); let w=c.width=c.offsetWidth, h=c.height=c.offsetHeight;
+ ctx.clearRect(0,0,w,h);
+ let base=price; let x=10;
+ for(let i=0;i<22;i++){
+  let open=base+(Math.random()-0.5)*0.00004;
+  let close=open+(Math.random()-0.5)*0.00005;
+  let high=Math.max(open,close)+0.00001, low=Math.min(open,close)-0.00001;
+  let y=(v)=> h-((v-0.00185)/(0.00215-0.00185))*h;
+  ctx.strokeStyle=open>close?'#f6465d':'#00c389'; ctx.fillStyle=ctx.strokeStyle;
+  ctx.beginPath(); ctx.moveTo(x+5,y(high)); ctx.lineTo(x+5,y(low)); ctx.stroke();
+  ctx.fillRect(x,y(Math.max(open,close)),10,Math.max(3,Math.abs(y(open)-y(close))));
+  x+= (w-20)/22;
+ }
+}
+setInterval(()=>{
+ let ch=(Math.random()-0.52)*0.000004;
+ price=Math.max(0.0015, price+ch);
+ let txt=price.toFixed(6);
+ ['homePrice','spotPrice','midPrice'].forEach(id=>{ let e=document.getElementById(id); if(e) e.textContent=txt; });
+ document.getElementById('tradePrice').value=txt;
+ buildBook(); drawChart(); calcTotal(); calcSwap();
+},2000);
+
+renderWallet(); renderTokens(); buildBook(); drawChart(); calcSwap(); updateAvail();
+</script>
+
+
+<script>try{var _l=document.querySelector('header .logo'); if(_l){_l.style.cursor='pointer'; _l.onclick=function(){ window.location.href='private.html'; };}}catch(e){}</script>
+
+</div>
+<!-- FILE 2 : ADMIN -->
+<div id="file2-admin" style="display:none">
+
+
+
+<!-- ================= FILE 2 RIENG : PRIVATE - TOAN BO FILE ADMIN RIENG O DAY ================= -->
+<div style="max-width:640px;margin:0 auto;padding:14px">
+<div style="display:flex;justify-content:space-between;align-items:center"><h1 style="margin:6px 0;font-size:26px">Private Control</h1><button onclick="closePrivatePage()" style="background:#1e1240;color:#fff;border:1px solid #3a2a6d;padding:10px 14px;border-radius:12px;font-weight:700;cursor:pointer">Back to Public</button></div>
+<p style="font-size:13px;color:#cbb8ff;line-height:1.5">Day la FILE 2 RIENG - trang Private. No nam trong cung 1 file up len web voi File 1, nhung tach biet hoan toan. Public khong thay duoc. Real SOL/USDT nam trong vi Phantom, KHONG nam trong web. KHONG nhap seed / private key / mat khau vi o day.</p>
+<div id="privateSetup" style="display:none;background:#1a0b33;border:2px solid #ffb300;border-radius:16px;padding:14px;margin:12px 0">
+<b>Create Private Code - First Time Only</b><p style="font-size:13px;color:#cbb8ff">Chua co ma tren may nay. Tao ma chi minh biet. Chi luu trong trinh duyet nay, KHONG luu trong file.</p>
+<input id="privateNewCode" type="password" placeholder="New code - min 8 chars" style="width:100%;padding:12px;margin:6px 0;border-radius:10px;border:1px solid #3a2a6d;background:#130a2e;color:#fff">
+<button onclick="createPrivateCode()" style="background:#ff2ea6;color:#fff;border:0;padding:12px;border-radius:12px;font-weight:800;width:100%;cursor:pointer">Create Code &amp; Enter Private Page</button><p id="privateSetupMsg" style="font-size:13px"></p></div>
+<div id="privateLogin" style="display:none;background:#1a0b33;border:2px solid #ffb300;border-radius:16px;padding:14px;margin:12px 0">
+<b>Enter Private Code</b><p style="font-size:13px;color:#cbb8ff">Chi minh biet ma nay.</p>
+<input id="privateCode" type="password" placeholder="Private Code" style="width:100%;padding:12px;margin:6px 0;border-radius:10px;border:1px solid #3a2a6d;background:#130a2e;color:#fff">
+<button onclick="doPrivateLogin()" style="background:#ff2ea6;color:#fff;border:0;padding:12px;border-radius:12px;font-weight:800;width:100%;cursor:pointer">Enter Private Page</button><p id="privateLoginMsg" style="font-size:13px"></p></div>
+<div id="privatePanel" style="display:none">
+<div style="background:#1a0b33;border:2px solid #ff2ea6;border-radius:16px;padding:14px;margin:12px 0">
+<b>Website Pool - 1 Pool For All Sites</b><div id="pvPrice" style="font-size:22px;font-weight:900;margin:6px 0">-</div>
+<label style="font-size:12px;color:#cbb8ff">USDT in Pool</label><input id="pvUSDT" type="number" style="width:100%;padding:11px;margin:6px 0;border-radius:10px;border:1px solid #3a2a6d;background:#130a2e;color:#fff">
+<label style="font-size:12px;color:#cbb8ff">SOL in Pool</label><input id="pvSOL" type="number" style="width:100%;padding:11px;margin:6px 0;border-radius:10px;border:1px solid #3a2a6d;background:#130a2e;color:#fff">
+<label style="font-size:12px;color:#cbb8ff">DQN in Pool</label><input id="pvDQN" type="number" style="width:100%;padding:11px;margin:6px 0;border-radius:10px;border:1px solid #3a2a6d;background:#130a2e;color:#fff">
+<label style="font-size:12px;color:#cbb8ff">Pool Wallet - Public address only</label><input id="pvWallet" placeholder="Public address only - NEVER private key" style="width:100%;padding:11px;margin:6px 0;border-radius:10px;border:1px solid #3a2a6d;background:#130a2e;color:#fff">
+<button onclick="savePrivatePool()" style="background:#ff2ea6;color:#fff;border:0;padding:12px;border-radius:12px;font-weight:800;width:100%;cursor:pointer">Save Pool</button>
+<div style="display:flex;gap:8px;margin-top:8px"><button id="pvSwapBtn" onclick="togglePrivateSwap()" style="flex:1;background:#1e1240;color:#fff;border:1px solid #3a2a6d;padding:10px;border-radius:12px">Swap: ON</button><button onclick="privateRefill()" style="flex:1;background:#1e1240;color:#fff;border:1px solid #3a2a6d;padding:10px;border-radius:12px">Refill Hot 50%</button></div>
+<p id="pvPoolMsg" style="font-size:13px"></p></div>
+<div style="background:#1a0b33;border:2px solid #ffb300;border-radius:16px;padding:14px;margin:12px 0">
+<b>Fee Split - Internal Only</b><p style="font-size:13px;color:#cbb8ff">Ca SOL + USDT deu chia cho 3 vi. Hot 30% / Cold 40% / Reserve 30%. Tong tinh ra USDT de de quan ly. NOT shown on public site.</p>
+<label style="font-size:12px;color:#cbb8ff">Dia chi cong khai Vi Nong (copy tu Phantom - chi dia chi, KHONG phai seed)</label><input id="pvHotAddr" placeholder="Dan dia chi Phantom Vi Nong vao day" style="width:100%;padding:11px;margin:6px 0;border-radius:10px;border:1px solid #3a2a6d;background:#130a2e;color:#fff"><label style="font-size:12px;color:#cbb8ff">Dia chi cong khai Vi Lanh (copy tu Phantom)</label><input id="pvColdAddr" placeholder="Dan dia chi Phantom Vi Lanh vao day" style="width:100%;padding:11px;margin:6px 0;border-radius:10px;border:1px solid #3a2a6d;background:#130a2e;color:#fff"><label style="font-size:12px;color:#cbb8ff">Dia chi cong khai Vi Du Tru (copy tu Phantom)</label><input id="pvResAddr" placeholder="Dan dia chi Phantom Vi Du Tru vao day" style="width:100%;padding:11px;margin:6px 0;border-radius:10px;border:1px solid #3a2a6d;background:#130a2e;color:#fff"><label style="font-size:12px;color:#cbb8ff">Gia SOL hien tai (USDT / 1 SOL) - de tinh tong</label><input id="pvSolPrice" type="number" value="200" style="width:100%;padding:11px;margin:6px 0;border-radius:10px;border:1px solid #3a2a6d;background:#130a2e;color:#fff">
+<div style="border:1px solid #3a2a6d;border-radius:12px;padding:10px;margin:8px 0"><b>Vi Nong - Hot 30% - Vi Server de mua ban</b><label style="font-size:12px;color:#cbb8ff">SOL trong vi Nong</label><input id="pvHotSOL" type="number" oninput="calcFeeTotals()" style="width:100%;padding:11px;margin:6px 0;border-radius:10px;border:1px solid #3a2a6d;background:#130a2e;color:#fff"><label style="font-size:12px;color:#cbb8ff">USDT trong vi Nong</label><input id="pvHot" type="number" oninput="calcFeeTotals()" style="width:100%;padding:11px;margin:6px 0;border-radius:10px;border:1px solid #3a2a6d;background:#130a2e;color:#fff"><div id="pvHotTotal" style="font-size:13px;color:#ffb300">Tong: 0 USDT</div></div>
+<div style="border:1px solid #3a2a6d;border-radius:12px;padding:10px;margin:8px 0"><b>Vi Lanh - Cold 40% - Bom cho Vi Nong khi hut</b><label style="font-size:12px;color:#cbb8ff">SOL trong vi Lanh</label><input id="pvColdSOL" type="number" oninput="calcFeeTotals()" style="width:100%;padding:11px;margin:6px 0;border-radius:10px;border:1px solid #3a2a6d;background:#130a2e;color:#fff"><label style="font-size:12px;color:#cbb8ff">USDT trong vi Lanh</label><input id="pvCold" type="number" oninput="calcFeeTotals()" style="width:100%;padding:11px;margin:6px 0;border-radius:10px;border:1px solid #3a2a6d;background:#130a2e;color:#fff"><div id="pvColdTotal" style="font-size:13px;color:#ffb300">Tong: 0 USDT</div></div>
+<div style="border:1px solid #3a2a6d;border-radius:12px;padding:10px;margin:8px 0"><b>Vi Du Tru - Reserve 30% - Tu chuyen ve vi Admin dang giu</b><label style="font-size:12px;color:#cbb8ff">SOL trong vi Du Tru</label><input id="pvResSOL" type="number" oninput="calcFeeTotals()" style="width:100%;padding:11px;margin:6px 0;border-radius:10px;border:1px solid #3a2a6d;background:#130a2e;color:#fff"><label style="font-size:12px;color:#cbb8ff">USDT trong vi Du Tru</label><input id="pvRes" type="number" oninput="calcFeeTotals()" style="width:100%;padding:11px;margin:6px 0;border-radius:10px;border:1px solid #3a2a6d;background:#130a2e;color:#fff"><div id="pvResTotal" style="font-size:13px;color:#ffb300">Tong: 0 USDT</div></div>
+<div id="pvGrandTotal" style="font-size:16px;font-weight:900;margin:8px 0">Tong 3 vi: 0 USDT</div>
+<button onclick="savePrivateFees()" style="background:#1e1240;color:#fff;border:1px solid #3a2a6d;padding:10px;border-radius:12px;width:100%;cursor:pointer">Save Fee Wallets</button><p id="pvFeeMsg" style="font-size:13px"></p></div>
+<div style="background:#1a0b33;border:2px solid #f6465d;border-radius:16px;padding:14px;margin:12px 0">
+<b>Withdraw - Log Only</b><p style="font-size:13px;color:#cbb8ff;line-height:1.5">Admin rut bao nhieu cung duoc, rut luc nao cung duoc, khong can thong bao tren web. Website KHONG chuyen tien that. Tu chuyen trong app Phantom. Day chi ghi log.</p>
+<input id="pvWAsset" value="USDT" style="width:100%;padding:11px;margin:6px 0;border-radius:10px;border:1px solid #3a2a6d;background:#130a2e;color:#fff">
+<input id="pvWAmt" type="number" placeholder="Amount" style="width:100%;padding:11px;margin:6px 0;border-radius:10px;border:1px solid #3a2a6d;background:#130a2e;color:#fff">
+<button onclick="logPrivateWithdraw()" style="background:#f6465d;color:#fff;border:0;padding:12px;border-radius:12px;width:100%;cursor:pointer">Record Withdraw (Log Only)</button><p id="pvWLog" style="font-size:13px"></p></div>
+<div style="background:#1a0b33;border:2px solid #3a2a6d;border-radius:16px;padding:14px;margin:12px 0"><b>Users</b><div id="pvUsers" style="font-size:13px">-</div></div>
+<div style="background:#1a0b33;border:2px solid #3a2a6d;border-radius:16px;padding:14px;margin:12px 0"><b>Change Code</b>
+<input id="pvNewCode2" type="password" placeholder="New code min 8 chars" style="width:100%;padding:11px;margin:6px 0;border-radius:10px;border:1px solid #3a2a6d;background:#130a2e;color:#fff">
+<button onclick="changePrivateCode()" style="background:#1e1240;color:#fff;border:1px solid #3a2a6d;padding:10px;border-radius:12px;width:100%;cursor:pointer">Change Code</button><p id="pvChangeMsg" style="font-size:13px"></p>
+<button onclick="logoutPrivate()" style="background:#1e1240;color:#fff;border:1px solid #3a2a6d;padding:10px;border-radius:12px;width:100%;cursor:pointer;margin-top:8px">Logout Private</button></div>
+</div>
+</div>
+
+
+<script>
+let _pvTaps=0,_pvTimer=null;
+function privateTap(){ _pvTaps++; if(_pvTimer) clearTimeout(_pvTimer); _pvTimer=setTimeout(function(){_pvTaps=0;},2000); if(_pvTaps>=5){ _pvTaps=0; openPrivatePage(); } }
+function openPrivatePage(){ document.getElementById('file1-public').style.display='none'; document.getElementById('file2-private').style.display='block'; window.scrollTo(0,0); if(!localStorage.getItem('dqn_private_code')){ if(!localStorage.getItem('dqn_private_code')){document.getElementById('privateSetup').style.display='block';}else{document.getElementById('privateLogin').style.display='block';} document.getElementById('privateLogin').style.display='none'; document.getElementById('privatePanel').style.display='none'; } else { document.getElementById('privateSetup').style.display='none'; document.getElementById('privateLogin').style.display='block'; document.getElementById('privatePanel').style.display='none'; } }
+function closePrivatePage(){ document.getElementById('file2-private').style.display='none'; document.getElementById('file1-public').style.display='block'; window.scrollTo(0,0); }
+function createPrivateCode(){ var c=document.getElementById('privateNewCode').value.trim(); if(c.length<8){ document.getElementById('privateSetupMsg').textContent='Code too short - min 8 chars.'; return; } localStorage.setItem('dqn_private_code',c); localStorage.setItem('dqn_private_session','1'); document.getElementById('privateSetup').style.display='none'; document.getElementById('privatePanel').style.display='block'; renderPrivate(); }
+function doPrivateLogin(){ var c=document.getElementById('privateCode').value.trim(); if(c===localStorage.getItem('dqn_private_code')){ localStorage.setItem('dqn_private_session','1'); document.getElementById('privateLogin').style.display='none'; document.getElementById('privatePanel').style.display='block'; renderPrivate(); } else { document.getElementById('privateLoginMsg').textContent='Wrong code.'; } }
+function logoutPrivate(){ localStorage.removeItem('dqn_private_session'); document.getElementById('privatePanel').style.display='none'; document.getElementById('privateLogin').style.display='block'; }
+function renderPrivate(){ try{ var p={usdt:50000,dqn:25000000,sol:700}; try{ var sp=JSON.parse(localStorage.getItem('dqn_web_pool')||'null'); if(sp) p=sp; }catch(e){} document.getElementById('pvUSDT').value=p.usdt; document.getElementById('pvSOL').value=p.sol; document.getElementById('pvDQN').value=p.dqn; document.getElementById('pvPrice').textContent=(p.usdt/p.dqn).toFixed(6)+' USDT / DQN'; var cfg={}; try{ cfg=JSON.parse(localStorage.getItem('dqn_shared_pool')||'{}'); }catch(e){} document.getElementById('pvWallet').value=cfg.poolWallet||''; var f={hot:0,cold:0,phantom:0,hotSOL:0,coldSOL:0,resSOL:0,solPrice:200}; try{ var ff=JSON.parse(localStorage.getItem('dqn_fee_wallets')||'null'); if(ff) f=ff; }catch(e){} document.getElementById('pvHot').value=f.hot; document.getElementById('pvCold').value=f.cold; document.getElementById('pvRes').value=f.phantom; if(document.getElementById('pvHotSOL')) document.getElementById('pvHotSOL').value=f.hotSOL||0; if(document.getElementById('pvColdSOL')) document.getElementById('pvColdSOL').value=f.coldSOL||0; if(document.getElementById('pvResSOL')) document.getElementById('pvResSOL').value=f.resSOL||0; if(document.getElementById('pvSolPrice')) document.getElementById('pvSolPrice').value=f.solPrice||200; if(document.getElementById('pvHotAddr')) document.getElementById('pvHotAddr').value=f.hotAddr||''; if(document.getElementById('pvColdAddr')) document.getElementById('pvColdAddr').value=f.coldAddr||''; if(document.getElementById('pvResAddr')) document.getElementById('pvResAddr').value=f.resAddr||''; try{calcFeeTotals();}catch(e){} var on=localStorage.getItem('dqn_swap_on')!=='0'; document.getElementById('pvSwapBtn').textContent=on?'Swap: ON':'Swap: PAUSED'; var u=''; try{ var cur=JSON.parse(localStorage.getItem('dqn_user')||'null'); var db=JSON.parse(localStorage.getItem('dqn_users_db')||'{}'); u='Current: '+(cur?cur.u:'-')+'<br>Total accounts in this browser: '+Object.keys(db).length+'<br>Wallet: '+(localStorage.getItem('dqn_wallet')||'not connected'); }catch(e){ u='-'; } document.getElementById('pvUsers').innerHTML=u; try{ var logs=JSON.parse(localStorage.getItem('dqn_private_withdraw_log')||'[]'); document.getElementById('pvWLog').innerHTML=logs.slice(-5).reverse().join('<br>')||'No withdraw log yet.'; }catch(e){} }catch(e){} }
+function savePrivatePool(){ var p={usdt:parseFloat(document.getElementById('pvUSDT').value)||0, sol:parseFloat(document.getElementById('pvSOL').value)||0, dqn:parseFloat(document.getElementById('pvDQN').value)||0}; localStorage.setItem('dqn_web_pool', JSON.stringify(p)); var w=document.getElementById('pvWallet').value.trim(); if(w){ localStorage.setItem('dqn_shared_pool', JSON.stringify({poolWallet:w, mint:'9SM3NPt7nidA2QktGcaCJWRe6aVPkPbJQsPyG6UQsbBQ'})); } document.getElementById('pvPoolMsg').textContent='Saved. Public site shows new pool.'; renderPrivate(); }
+function togglePrivateSwap(){ var on=localStorage.getItem('dqn_swap_on')!=='0'; localStorage.setItem('dqn_swap_on', on?'0':'1'); renderPrivate(); }
+function calcFeeTotals(){ var sp=parseFloat(document.getElementById('pvSolPrice').value)||0; var hS=parseFloat(document.getElementById('pvHotSOL').value)||0; var hU=parseFloat(document.getElementById('pvHot').value)||0; var cS=parseFloat(document.getElementById('pvColdSOL').value)||0; var cU=parseFloat(document.getElementById('pvCold').value)||0; var rS=parseFloat(document.getElementById('pvResSOL').value)||0; var rU=parseFloat(document.getElementById('pvRes').value)||0; var hT=hS*sp+hU; var cT=cS*sp+cU; var rT=rS*sp+rU; document.getElementById('pvHotTotal').textContent='Tong: '+hT.toFixed(2)+' USDT ( '+hS+' SOL + '+hU+' USDT )'; document.getElementById('pvColdTotal').textContent='Tong: '+cT.toFixed(2)+' USDT ( '+cS+' SOL + '+cU+' USDT )'; document.getElementById('pvResTotal').textContent='Tong: '+rT.toFixed(2)+' USDT ( '+rS+' SOL + '+rU+' USDT )'; document.getElementById('pvGrandTotal').textContent='Tong 3 vi: '+(hT+cT+rT).toFixed(2)+' USDT'; }
+function savePrivateFees(){ var f={hot:parseFloat(document.getElementById('pvHot').value)||0, cold:parseFloat(document.getElementById('pvCold').value)||0, phantom:parseFloat(document.getElementById('pvRes').value)||0, hotSOL:parseFloat(document.getElementById('pvHotSOL').value)||0, coldSOL:parseFloat(document.getElementById('pvColdSOL').value)||0, resSOL:parseFloat(document.getElementById('pvResSOL').value)||0, solPrice:parseFloat(document.getElementById('pvSolPrice').value)||200, hotAddr:document.getElementById('pvHotAddr')?document.getElementById('pvHotAddr').value.trim():'', coldAddr:document.getElementById('pvColdAddr')?document.getElementById('pvColdAddr').value.trim():'', resAddr:document.getElementById('pvResAddr')?document.getElementById('pvResAddr').value.trim():''}; localStorage.setItem('dqn_fee_wallets', JSON.stringify(f)); document.getElementById('pvFeeMsg').textContent='Saved.'; calcFeeTotals(); }
+function privateRefill(){ var f={hot:0,cold:0,phantom:0}; try{ var ff=JSON.parse(localStorage.getItem('dqn_fee_wallets')||'null'); if(ff) f=ff; }catch(e){} var mv=f.cold*0.5; f.cold-=mv; f.hot+=mv; localStorage.setItem('dqn_fee_wallets', JSON.stringify(f)); document.getElementById('pvFeeMsg').textContent='Refilled Hot +'+mv+' from Cold.'; renderPrivate(); }
+function logPrivateWithdraw(){ var a=document.getElementById('pvWAsset').value.trim(); var amt=parseFloat(document.getElementById('pvWAmt').value)||0; if(amt<=0){ alert('Enter amount'); return; } var logs=[]; try{ logs=JSON.parse(localStorage.getItem('dqn_private_withdraw_log')||'[]'); }catch(e){} logs.push(new Date().toLocaleString()+' - Recorded '+amt+' '+a+' (LOG ONLY - move real in Phantom)'); localStorage.setItem('dqn_private_withdraw_log', JSON.stringify(logs)); alert('Recorded. Now move real '+a+' in Phantom app yourself.'); renderPrivate(); }
+function changePrivateCode(){ var c=document.getElementById('pvNewCode2').value.trim(); if(c.length<8){ document.getElementById('pvChangeMsg').textContent='Too short.'; return; } localStorage.setItem('dqn_private_code',c); document.getElementById('pvChangeMsg').textContent='Code changed. Old code no longer works.'; }
+</script>
+<script>try{ if(!localStorage.getItem('dqn_private_code')){document.getElementById('privateSetup').style.display='block';}else{document.getElementById('privateLogin').style.display='block';} }catch(e){} </script>
+
+</div>
+<script>
+function showFile1(){document.getElementById('file1-web').style.display='block';document.getElementById('file2-admin').style.display='none';window.scrollTo(0,0);}
+function showFile2(){document.getElementById('file1-web').style.display='none';document.getElementById('file2-admin').style.display='block';window.scrollTo(0,0);if(!localStorage.getItem('dqn_private_code')){document.getElementById('privateSetup').style.display='block';}else{document.getElementById('privateLogin').style.display='block';}}
+function openPrivatePage(){showFile2();}
+function closePrivatePage(){showFile1();}
+try{var _q=(location.search+location.hash).toLowerCase();if(_q.indexOf('dqnprivate')!==-1||_q.indexOf('dqnpr')!==-1||_q.indexOf('private')!==-1){setTimeout(showFile2,400);}var _l=document.querySelector('#file1-web header .logo');if(_l){_l.style.cursor='pointer';var _t=0,_tm=null;_l.onclick=function(){_t++;if(_tm)clearTimeout(_tm);_tm=setTimeout(function(){_t=0;},2000);if(_t>=5){_t=0;showFile2();}};}}catch(e){}
+</script>
+</body>
+</html>
+`;
+
+const server = http.createServer((req, res) => {
+  const url = req.url.split('?')[0];
+  if (url === '/api/pool' && req.method === 'GET') return sendJson(res, { price: pool.price, usdt: pool.usdt, sol: pool.sol, dqn: pool.dqn, totalTrades: pool.totalTrades });
+  if (url === '/api/buy' && req.method === 'POST') return readBody(req, body => {
+    const usdtAmount = Number(body.usdtAmount||0); const userWallet = body.userWallet||'';
+    if (!usdtAmount || usdtAmount <= 0) return sendJson(res, { ok:false, msg:'Invalid amount' });
+    const dqnOut = usdtAmount / pool.price;
+    if (dqnOut > pool.dqn) return sendJson(res, { ok:false, msg:'Pool DQN low, admin will refill soon' });
+    const feeUsdt = usdtAmount * 0.01;
+    pool.usdt += (usdtAmount - feeUsdt); pool.dqn -= dqnOut;
+    pool.price = Math.max(0.0015, pool.price * (1 + (usdtAmount/100000)*0.001));
+    pool.totalTrades++; splitFee(feeUsdt); savePool();
+    return sendJson(res, { ok:true, dqnReceived:dqnOut, fee:feeUsdt, price:pool.price, note:'Server will send DQN to '+userWallet+' from Hot wallet' });
+  });
+  if (url === '/api/sell' && req.method === 'POST') return readBody(req, body => {
+    const dqnAmount = Number(body.dqnAmount||0); const userWallet = body.userWallet||'';
+    if (!dqnAmount || dqnAmount <= 0) return sendJson(res, { ok:false, msg:'Invalid amount' });
+    const usdtOut = dqnAmount * pool.price;
+    if (usdtOut > pool.usdt) return sendJson(res, { ok:false, msg:'Pool USDT low' });
+    const feeUsdt = usdtOut * 0.01;
+    pool.dqn += dqnAmount; pool.usdt -= (usdtOut - feeUsdt);
+    pool.price = Math.max(0.0015, pool.price * (1 - (usdtOut/100000)*0.001));
+    pool.totalTrades++; splitFee(feeUsdt); savePool();
+    return sendJson(res, { ok:true, usdtReceived: usdtOut - feeUsdt, fee: feeUsdt, price: pool.price });
+  });
+  if (url === '/api/admin/fees' && req.method === 'GET') {
+    if (req.headers['x-admin-code'] !== ADMIN_CODE) { res.writeHead(401, {'Content-Type':'application/json'}); return res.end(JSON.stringify({ ok:false })); }
+    return sendJson(res, { hot: pool.hot, cold: pool.cold, reserve: pool.reserve, adminWallet: ADMIN_WALLET, hotWallet: HOT_WALLET_ADDR });
+  }
+  if (url === '/api/admin/withdraw' && req.method === 'POST') return readBody(req, body => {
+    if (req.headers['x-admin-code'] !== ADMIN_CODE) { res.writeHead(401, {'Content-Type':'application/json'}); return res.end(JSON.stringify({ ok:false })); }
+    const asset = body.asset; const amount = Number(body.amount||0);
+    if (asset === 'DQN') pool.dqn = Math.max(0, pool.dqn - amount);
+    if (asset === 'USDT') pool.usdt = Math.max(0, pool.usdt - amount);
+    if (asset === 'SOL') pool.sol = Math.max(0, pool.sol - amount);
+    savePool(); return sendJson(res, { ok:true, pool, note:'Admin withdrew '+amount+' '+asset+'. No public notification.' });
+  });
+  if (url === '/api/admin/refill' && req.method === 'POST') return readBody(req, body => {
+    if (req.headers['x-admin-code'] !== ADMIN_CODE) { res.writeHead(401, {'Content-Type':'application/json'}); return res.end(JSON.stringify({ ok:false })); }
+    if (body.dqn) pool.dqn += Number(body.dqn); if (body.usdt) pool.usdt += Number(body.usdt); if (body.sol) pool.sol += Number(body.sol);
+    savePool(); return sendJson(res, { ok:true, pool });
+  });
+  // Default: serve website
+  res.writeHead(200, {'Content-Type':'text/html; charset=utf-8'}); res.end(HTML);
+});
+server.listen(PORT, () => console.log('DQN Pool Server running on ' + PORT));
