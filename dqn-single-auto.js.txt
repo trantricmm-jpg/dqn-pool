@@ -1,9 +1,9 @@
-// DQN SINGLE FILE - Web + Auto Server in 1 file
-// GitHub: upload ONLY this file as dqn-single-auto.js
-// Render: Build = echo ok | Start = npm install @solana/web3.js @solana/spl-token bs58 && node dqn-single-auto.js
-// Env: HOT_WALLET_PRIVATE_KEY (ví nóng MỚI), HOT_WALLET_ADDR, ADMIN_WALLET
+// DQN SINGLE FILE - Web + Admin + Auto Server - FIXED ?dqnprivate
+// GitHub: upload ONLY this file as dqn-single-auto.js.txt (overwrite old one)
+// Render: Build = echo ok | Start = npm install @solana/web3.js @solana/spl-token bs58 && node dqn-single-auto.js.txt
+// Env: ADMIN_CODE, ADMIN_WALLET, HOT_WALLET_ADDR, HOT_WALLET_PRIVATE_KEY (NEW Hot wallet only, never share)
 const http = require('http');
-const { Connection, Keypair, PublicKey } = require('@solana/web3.js');
+const { Connection, Keypair, PublicKey, SystemProgram, Transaction, sendAndConfirmTransaction, LAMPORTS_PER_SOL } = require('@solana/web3.js');
 const { getOrCreateAssociatedTokenAccount, transfer } = require('@solana/spl-token');
 const bs58 = require('bs58');
 const PORT = process.env.PORT || 10000;
@@ -12,27 +12,54 @@ const DQN_MINT = new PublicKey('9SM3NPt7nidA2QktGcaCJWRe6aVPkPbJQsPyG6UQsbBQ');
 let hotKeypair=null;
 try{ const pk=(process.env.HOT_WALLET_PRIVATE_KEY||'').trim(); if(pk.length>40){ hotKeypair=Keypair.fromSecretKey(bs58.decode(pk)); console.log('HOT:',hotKeypair.publicKey.toBase58()); } }catch(e){ console.log('HOT KEY ERROR',e.message); }
 let pool={sol:700,usdt:50000,dqn:25000000,price:0.002};
-const HTML = '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DemonQueen $DQN - Exchange</title><style>body{background:#0b0014;color:#fff;font-family:Arial;text-align:center;padding:20px}button{background:#7b2ff7;color:#fff;border:0;padding:12px 20px;border-radius:10px;margin:5px;font-size:16px}.buy{background:#00c853}.sell{background:#e53935}.card{background:#1a0b2e;padding:15px;border-radius:12px;margin:10px 0}input{padding:10px;width:80%;border-radius:8px;border:0;margin:5px}</style></head><body><h1>👑 DemonQueen $DQN</h1><div class="card"><div>Price: <b>$0.002</b> | Pool: <span id="pool">Loading...</span></div><div id="status">Server: Checking...</div></div><div class="card"><h3>BUY / SELL DQN - AUTO</h3><input id="wallet" placeholder="Your Solana Wallet Address"><br><input id="amt" type="number" placeholder="DQN Amount e.g. 1000"><br><button class="buy" onclick="buy()">BUY DQN</button><button class="sell" onclick="alert(\'Sell: Send DQN to Hot Wallet, server auto returns SOL/USDT\')">SELL DQN</button><div id="msg"></div></div><div class="card">Hot Wallet: <span id="hot">...</span><br>Fee 1% - Hot 30% / Cold 40% / Reserve 30%</div><script>async function load(){try{let r=await fetch(\'/pool\');let j=await r.json();document.getElementById(\'pool\').innerText=j.pool.sol+\' SOL / \'+j.pool.usdt+\' USDT / \'+j.pool.dqn+\' DQN\';document.getElementById(\'status\').innerText=\'Server: LIVE - Hot: \'+(j.hotLoaded?\'ON\':\'OFF\');document.getElementById(\'hot\').innerText=j.hot||\'\'}catch(e){document.getElementById(\'status\').innerText=\'Server: OFFLINE\'}}load();setInterval(load,30000);async function buy(){let w=document.getElementById(\'wallet\').value;let a=Number(document.getElementById(\'amt\').value);if(!w||!a)return alert(\'Enter wallet + amount\');document.getElementById(\'msg\').innerText=\'Sending...\';let r=await fetch(\'/buy\',{method:\'POST\',headers:{\'Content-Type\':\'application/json\'},body:JSON.stringify({buyerWallet:w,dqnAmount:a})});let j=await r.json();document.getElementById(\'msg\').innerText=j.ok?\'SUCCESS TX: \'+j.tx:\'FAIL: \'+j.error}}</script></body></html>';
+const HTML = '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DemonQueen $DQN - Exchange</title><style>body{background:#0b0014;color:#fff;font-family:Arial;text-align:center;padding:20px}button{background:#7b2ff7;color:#fff;border:0;padding:12px 20px;border-radius:10px;margin:5px;font-size:16px;cursor:pointer}.buy{background:#00c853}.sell{background:#e53935}.card{background:#1a0b2e;padding:15px;border-radius:12px;margin:10px 0}input{padding:10px;width:80%;border-radius:8px;border:0;margin:5px;color:#000}#adminLogin,#adminPanel{display:none}#adminPanel{border:2px solid #ff2d95}.admin-title{color:#ff9ee8}select{padding:10px;border-radius:8px;width:82%}</style></head><body><h1 id="logo" style="cursor:pointer">👑 DemonQueen $DQN</h1><div class="card"><div>Price: <b>$0.002</b> | Pool: <span id="pool">Loading...</span></div><div id="status">Server: Checking...</div></div><div class="card"><h3>BUY / SELL DQN - AUTO</h3><input id="wallet" placeholder="Your Solana Wallet Address"><br><input id="amt" type="number" placeholder="DQN Amount e.g. 1000"><br><button class="buy" onclick="buy()">BUY DQN</button><button class="sell" onclick="alert(\'Sell: Send DQN to Hot Wallet, server auto returns SOL/USDT\')">SELL DQN</button><div id="msg"></div></div><div class="card">Hot Wallet: <span id="hot">...</span><br>Fee 1% - Hot 30% / Cold 40% / Reserve 30%</div><div id="adminLogin" class="card"><h3 class="admin-title">🔒 PRIVATE CONTROL</h3><p>Enter Admin Code (min 8 chars)</p><input id="adminCode" type="password" placeholder="Admin Code"><br><button onclick="adminLogin()">UNLOCK ADMIN</button><div id="adminMsg"></div></div><div id="adminPanel" class="card"><h3 class="admin-title">🔒 PRIVATE CONTROL - ADMIN</h3><div id="adminInfo">Loading admin info...</div><hr><h4>Withdraw - No Limit - Silent</h4><input id="wdDest" placeholder="Destination Solana Wallet"><br><input id="wdAmt" type="number" placeholder="Amount e.g. 10000"><br><select id="wdType"><option value="DQN">DQN</option><option value="SOL">SOL</option></select><br><button class="buy" onclick="adminWithdraw()">WITHDRAW NOW</button><div id="wdMsg"></div><hr><button onclick="adminRefresh()">REFRESH POOL</button><button onclick="document.getElementById(\'adminPanel\').style.display=\'none\';document.getElementById(\'adminLogin\').style.display=\'none\'">HIDE ADMIN</button></div><script>let taps=0;document.getElementById(\'logo\').addEventListener(\'click\',()=>{taps++;if(taps>=5){taps=0;document.getElementById(\'adminLogin\').style.display=\'block\';window.scrollTo(0,document.body.scrollHeight);}});if(location.search.includes(\'dqnprivate\')){document.getElementById(\'adminLogin\').style.display=\'block\';}async function load(){try{let r=await fetch(\'/pool\');let j=await r.json();document.getElementById(\'pool\').innerText=j.pool.sol+\' SOL / \'+j.pool.usdt+\' USDT / \'+j.pool.dqn+\' DQN\';document.getElementById(\'status\').innerText=\'Server: LIVE - Hot: \'+(j.hotLoaded?\'ON\':\'OFF\');document.getElementById(\'hot\').innerText=j.hot||\'NOT SET\';}catch(e){document.getElementById(\'status\').innerText=\'Server: OFFLINE - Refresh in 10s\';}}load();setInterval(load,30000);async function buy(){let w=document.getElementById(\'wallet\').value;let a=Number(document.getElementById(\'amt\').value);if(!w||!a)return alert(\'Enter wallet + amount\');document.getElementById(\'msg\').innerText=\'Sending...\';try{let r=await fetch(\'/buy\',{method:\'POST\',headers:{\'Content-Type\':\'application/json\'},body:JSON.stringify({buyerWallet:w,dqnAmount:a})});let j=await r.json();document.getElementById(\'msg\').innerText=j.ok?\'SUCCESS TX: \'+j.tx:\'FAIL: \'+j.error;}catch(e){document.getElementById(\'msg\').innerText=\'FAIL: \'+e.message;}}async function adminLogin(){let code=document.getElementById(\'adminCode\').value;if(code.length<8){document.getElementById(\'adminMsg\').innerText=\'Code min 8 chars\';return;}document.getElementById(\'adminMsg\').innerText=\'Checking...\';try{let r=await fetch(\'/admin-check\',{method:\'POST\',headers:{\'Content-Type\':\'application/json\'},body:JSON.stringify({code})});let j=await r.json();if(j.ok){sessionStorage.setItem(\'dqn_admin\',code);document.getElementById(\'adminLogin\').style.display=\'none\';document.getElementById(\'adminPanel\').style.display=\'block\';adminRefresh();}else{document.getElementById(\'adminMsg\').innerText=\'WRONG CODE\';}}catch(e){document.getElementById(\'adminMsg\').innerText=\'FAIL: \'+e.message;}}async function adminRefresh(){let code=sessionStorage.getItem(\'dqn_admin\');if(!code)return;let r=await fetch(\'/admin-info\',{method:\'POST\',headers:{\'Content-Type\':\'application/json\'},body:JSON.stringify({code})});let j=await r.json();if(j.ok){document.getElementById(\'adminInfo\').innerHTML=\'Pool: \'+j.pool.sol+\' SOL / \'+j.pool.usdt+\' USDT / \'+j.pool.dqn+\' DQN<br>Hot: \'+(j.hot||\'NOT SET\')+\' (Loaded: \'+(j.hotLoaded?\'YES\':\'NO\')+\')<br>Admin Wallet: \'+(j.adminWallet||\'NOT SET\')+\'<br>Fee Split: Hot 30% / Cold 40% / Reserve 30%<br>No daily limit\';}else{document.getElementById(\'adminInfo\').innerText=\'Auth failed - login again\';}}async function adminWithdraw(){let code=sessionStorage.getItem(\'dqn_admin\');let dest=document.getElementById(\'wdDest\').value;let amt=Number(document.getElementById(\'wdAmt\').value);let type=document.getElementById(\'wdType\').value;if(!dest||!amt)return alert(\'Enter dest + amount\');document.getElementById(\'wdMsg\').innerText=\'Withdrawing...\';try{let r=await fetch(\'/admin-withdraw\',{method:\'POST\',headers:{\'Content-Type\':\'application/json\'},body:JSON.stringify({code,dest,amount:amt,type})});let j=await r.json();document.getElementById(\'wdMsg\').innerText=j.ok?\'SUCCESS TX: \'+j.tx:\'FAIL: \'+j.error;if(j.ok)adminRefresh();}catch(e){document.getElementById(\'wdMsg\').innerText=\'FAIL: \'+e.message;}}</script></body></html>';
+function json(res,code,obj){ res.writeHead(code,{'Content-Type':'application/json','Access-Control-Allow-Origin':'*'}); res.end(JSON.stringify(obj)); }
+function readBody(req){ return new Promise((resolve)=>{ let b=''; req.on('data',c=>b+=c); req.on('end',()=>{ try{ resolve(JSON.parse(b||'{}')); }catch(e){ resolve({}); } }); }); }
 const server=http.createServer(async(req,res)=>{
-  if(req.url==='/'||req.url==='/index.html'){ res.writeHead(200,{'Content-Type':'text/html'}); return res.end(HTML); }
-  if(req.url==='/pool'){ res.writeHead(200,{'Content-Type':'application/json','Access-Control-Allow-Origin':'*'}); return res.end(JSON.stringify({ok:true,pool,hotLoaded:!!hotKeypair,hot:hotKeypair?hotKeypair.publicKey.toBase58():process.env.HOT_WALLET_ADDR||''})); }
-  if(req.url==='/health'){ res.writeHead(200,{'Content-Type':'application/json'}); return res.end(JSON.stringify({ok:true,msg:'HELLO, WORLD! dqn-pool is live!',pool})); }
-  if(req.url==='/buy'&&req.method==='POST'){
-    let body=''; req.on('data',c=>body+=c); req.on('end',async()=>{
-      try{
-        const {buyerWallet,dqnAmount}=JSON.parse(body||'{}');
-        if(!hotKeypair) { res.writeHead(400,{'Content-Type':'application/json'}); return res.end(JSON.stringify({ok:false,error:'HOT KEY NOT SET'})); }
-        if(!buyerWallet||!dqnAmount||dqnAmount<=0) { res.writeHead(400,{'Content-Type':'application/json'}); return res.end(JSON.stringify({ok:false,error:'MISSING'})); }
-        if(dqnAmount>pool.dqn){ res.writeHead(400,{'Content-Type':'application/json'}); return res.end(JSON.stringify({ok:false,error:'POOL EMPTY'})); }
-        const buyer=new PublicKey(buyerWallet);
-        const amount=BigInt(Math.floor(dqnAmount*1000000));
+  // FIX: strip query string - /?dqnprivate must serve same HTML as /
+  let pathname='/';
+  try{ pathname = new URL(req.url, 'http://localhost').pathname; }catch(e){ pathname = (req.url||'/').split('?')[0]; }
+  if(req.method==='OPTIONS'){ res.writeHead(200,{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Methods':'GET,POST,OPTIONS','Access-Control-Allow-Headers':'Content-Type'}); return res.end(); }
+  if(pathname==='/'||pathname==='/index.html'){ res.writeHead(200,{'Content-Type':'text/html'}); return res.end(HTML); }
+  if(pathname==='/pool' && req.method==='GET'){ return json(res,200,{ok:true,pool,hotLoaded:!!hotKeypair,hot:hotKeypair?hotKeypair.publicKey.toBase58():process.env.HOT_WALLET_ADDR||''}); }
+  if(pathname==='/health'){ return json(res,200,{ok:true,msg:'HELLO, WORLD! dqn-pool is live!',pool}); }
+  if(pathname==='/admin-check' && req.method==='POST'){ const body=await readBody(req); const ok = !!(process.env.ADMIN_CODE && body.code===process.env.ADMIN_CODE); return json(res, ok?200:401, {ok, error: ok?'':'WRONG CODE'}); }
+  if(pathname==='/admin-info' && req.method==='POST'){ const body=await readBody(req); if(!process.env.ADMIN_CODE || body.code!==process.env.ADMIN_CODE) return json(res,401,{ok:false,error:'UNAUTHORIZED'}); return json(res,200,{ok:true,pool,hotLoaded:!!hotKeypair,hot:hotKeypair?hotKeypair.publicKey.toBase58():process.env.HOT_WALLET_ADDR||'',adminWallet:process.env.ADMIN_WALLET||''}); }
+  if(pathname==='/admin-withdraw' && req.method==='POST'){
+    const body=await readBody(req);
+    if(!process.env.ADMIN_CODE || body.code!==process.env.ADMIN_CODE) return json(res,401,{ok:false,error:'UNAUTHORIZED'});
+    if(!hotKeypair) return json(res,400,{ok:false,error:'HOT KEY NOT SET'});
+    if(!body.dest || !body.amount || body.amount<=0) return json(res,400,{ok:false,error:'MISSING'});
+    try{
+      const dest=new PublicKey(body.dest);
+      if(body.type==='SOL'){
+        const tx=new Transaction().add(SystemProgram.transfer({fromPubkey:hotKeypair.publicKey,toPubkey:dest,lamports:Math.floor(body.amount*LAMPORTS_PER_SOL)}));
+        const sig=await sendAndConfirmTransaction(conn,tx,[hotKeypair]);
+        pool.sol-=body.amount; return json(res,200,{ok:true,tx:sig,pool});
+      } else {
+        const amount=BigInt(Math.floor(body.amount*1000000));
         const fromAta=await getOrCreateAssociatedTokenAccount(conn,hotKeypair,DQN_MINT,hotKeypair.publicKey);
-        const toAta=await getOrCreateAssociatedTokenAccount(conn,hotKeypair,DQN_MINT,buyer);
+        const toAta=await getOrCreateAssociatedTokenAccount(conn,hotKeypair,DQN_MINT,dest);
         const sig=await transfer(conn,hotKeypair,fromAta.address,toAta.address,hotKeypair.publicKey,amount);
-        const fee=dqnAmount*0.01; pool.dqn-=dqnAmount; pool.sol+=(dqnAmount*pool.price);
-        res.writeHead(200,{'Content-Type':'application/json','Access-Control-Allow-Origin':'*'}); return res.end(JSON.stringify({ok:true,tx:sig,pool,fee}));
-      }catch(e){ res.writeHead(500,{'Content-Type':'application/json'}); return res.end(JSON.stringify({ok:false,error:e.message})); }
-    }); return;
+        pool.dqn-=body.amount; return json(res,200,{ok:true,tx:sig,pool});
+      }
+    }catch(e){ return json(res,500,{ok:false,error:e.message}); }
+  }
+  if(pathname==='/buy'&&req.method==='POST'){
+    const body=await readBody(req);
+    try{
+      const {buyerWallet,dqnAmount}=body;
+      if(!hotKeypair) return json(res,400,{ok:false,error:'HOT KEY NOT SET'});
+      if(!buyerWallet||!dqnAmount||dqnAmount<=0) return json(res,400,{ok:false,error:'MISSING'});
+      if(dqnAmount>pool.dqn) return json(res,400,{ok:false,error:'POOL EMPTY'});
+      const buyer=new PublicKey(buyerWallet);
+      const amount=BigInt(Math.floor(dqnAmount*1000000));
+      const fromAta=await getOrCreateAssociatedTokenAccount(conn,hotKeypair,DQN_MINT,hotKeypair.publicKey);
+      const toAta=await getOrCreateAssociatedTokenAccount(conn,hotKeypair,DQN_MINT,buyer);
+      const sig=await transfer(conn,hotKeypair,fromAta.address,toAta.address,hotKeypair.publicKey,amount);
+      const fee=dqnAmount*0.01; pool.dqn-=dqnAmount; pool.sol+=(dqnAmount*pool.price);
+      return json(res,200,{ok:true,tx:sig,pool,fee});
+    }catch(e){ return json(res,500,{ok:false,error:e.message}); }
   }
   res.writeHead(404); res.end('NOT FOUND');
 });
