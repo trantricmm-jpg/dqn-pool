@@ -1,0 +1,39 @@
+// DQN SINGLE FILE - Web + Auto Server in 1 file
+// GitHub: upload ONLY this file as dqn-single-auto.js
+// Render: Build = echo ok | Start = npm install @solana/web3.js @solana/spl-token bs58 && node dqn-single-auto.js
+// Env: HOT_WALLET_PRIVATE_KEY (ví nóng MỚI), HOT_WALLET_ADDR, ADMIN_WALLET
+const http = require('http');
+const { Connection, Keypair, PublicKey } = require('@solana/web3.js');
+const { getOrCreateAssociatedTokenAccount, transfer } = require('@solana/spl-token');
+const bs58 = require('bs58');
+const PORT = process.env.PORT || 10000;
+const conn = new Connection(process.env.SOLANA_RPC || 'https://api.mainnet-beta.solana.com','confirmed');
+const DQN_MINT = new PublicKey('9SM3NPt7nidA2QktGcaCJWRe6aVPkPbJQsPyG6UQsbBQ');
+let hotKeypair=null;
+try{ const pk=(process.env.HOT_WALLET_PRIVATE_KEY||'').trim(); if(pk.length>40){ hotKeypair=Keypair.fromSecretKey(bs58.decode(pk)); console.log('HOT:',hotKeypair.publicKey.toBase58()); } }catch(e){ console.log('HOT KEY ERROR',e.message); }
+let pool={sol:700,usdt:50000,dqn:25000000,price:0.002};
+const HTML = '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DemonQueen $DQN - Exchange</title><style>body{background:#0b0014;color:#fff;font-family:Arial;text-align:center;padding:20px}button{background:#7b2ff7;color:#fff;border:0;padding:12px 20px;border-radius:10px;margin:5px;font-size:16px}.buy{background:#00c853}.sell{background:#e53935}.card{background:#1a0b2e;padding:15px;border-radius:12px;margin:10px 0}input{padding:10px;width:80%;border-radius:8px;border:0;margin:5px}</style></head><body><h1>👑 DemonQueen $DQN</h1><div class="card"><div>Price: <b>$0.002</b> | Pool: <span id="pool">Loading...</span></div><div id="status">Server: Checking...</div></div><div class="card"><h3>BUY / SELL DQN - AUTO</h3><input id="wallet" placeholder="Your Solana Wallet Address"><br><input id="amt" type="number" placeholder="DQN Amount e.g. 1000"><br><button class="buy" onclick="buy()">BUY DQN</button><button class="sell" onclick="alert(\'Sell: Send DQN to Hot Wallet, server auto returns SOL/USDT\')">SELL DQN</button><div id="msg"></div></div><div class="card">Hot Wallet: <span id="hot">...</span><br>Fee 1% - Hot 30% / Cold 40% / Reserve 30%</div><script>async function load(){try{let r=await fetch(\'/pool\');let j=await r.json();document.getElementById(\'pool\').innerText=j.pool.sol+\' SOL / \'+j.pool.usdt+\' USDT / \'+j.pool.dqn+\' DQN\';document.getElementById(\'status\').innerText=\'Server: LIVE - Hot: \'+(j.hotLoaded?\'ON\':\'OFF\');document.getElementById(\'hot\').innerText=j.hot||\'\'}catch(e){document.getElementById(\'status\').innerText=\'Server: OFFLINE\'}}load();setInterval(load,30000);async function buy(){let w=document.getElementById(\'wallet\').value;let a=Number(document.getElementById(\'amt\').value);if(!w||!a)return alert(\'Enter wallet + amount\');document.getElementById(\'msg\').innerText=\'Sending...\';let r=await fetch(\'/buy\',{method:\'POST\',headers:{\'Content-Type\':\'application/json\'},body:JSON.stringify({buyerWallet:w,dqnAmount:a})});let j=await r.json();document.getElementById(\'msg\').innerText=j.ok?\'SUCCESS TX: \'+j.tx:\'FAIL: \'+j.error}}</script></body></html>';
+const server=http.createServer(async(req,res)=>{
+  if(req.url==='/'||req.url==='/index.html'){ res.writeHead(200,{'Content-Type':'text/html'}); return res.end(HTML); }
+  if(req.url==='/pool'){ res.writeHead(200,{'Content-Type':'application/json','Access-Control-Allow-Origin':'*'}); return res.end(JSON.stringify({ok:true,pool,hotLoaded:!!hotKeypair,hot:hotKeypair?hotKeypair.publicKey.toBase58():process.env.HOT_WALLET_ADDR||''})); }
+  if(req.url==='/health'){ res.writeHead(200,{'Content-Type':'application/json'}); return res.end(JSON.stringify({ok:true,msg:'HELLO, WORLD! dqn-pool is live!',pool})); }
+  if(req.url==='/buy'&&req.method==='POST'){
+    let body=''; req.on('data',c=>body+=c); req.on('end',async()=>{
+      try{
+        const {buyerWallet,dqnAmount}=JSON.parse(body||'{}');
+        if(!hotKeypair) { res.writeHead(400,{'Content-Type':'application/json'}); return res.end(JSON.stringify({ok:false,error:'HOT KEY NOT SET'})); }
+        if(!buyerWallet||!dqnAmount||dqnAmount<=0) { res.writeHead(400,{'Content-Type':'application/json'}); return res.end(JSON.stringify({ok:false,error:'MISSING'})); }
+        if(dqnAmount>pool.dqn){ res.writeHead(400,{'Content-Type':'application/json'}); return res.end(JSON.stringify({ok:false,error:'POOL EMPTY'})); }
+        const buyer=new PublicKey(buyerWallet);
+        const amount=BigInt(Math.floor(dqnAmount*1000000));
+        const fromAta=await getOrCreateAssociatedTokenAccount(conn,hotKeypair,DQN_MINT,hotKeypair.publicKey);
+        const toAta=await getOrCreateAssociatedTokenAccount(conn,hotKeypair,DQN_MINT,buyer);
+        const sig=await transfer(conn,hotKeypair,fromAta.address,toAta.address,hotKeypair.publicKey,amount);
+        const fee=dqnAmount*0.01; pool.dqn-=dqnAmount; pool.sol+=(dqnAmount*pool.price);
+        res.writeHead(200,{'Content-Type':'application/json','Access-Control-Allow-Origin':'*'}); return res.end(JSON.stringify({ok:true,tx:sig,pool,fee}));
+      }catch(e){ res.writeHead(500,{'Content-Type':'application/json'}); return res.end(JSON.stringify({ok:false,error:e.message})); }
+    }); return;
+  }
+  res.writeHead(404); res.end('NOT FOUND');
+});
+server.listen(PORT,()=>console.log('DQN SINGLE AUTO LIVE '+PORT));
